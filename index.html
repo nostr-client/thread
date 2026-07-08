@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>thread — nostr conversation view demo</title>
+<link rel="stylesheet" href="https://nostr-client.github.io/theme/theme.css">
+<style>
+  body { max-width: 42rem; margin: 2.5rem auto; padding: 0 1.2rem 4rem; }
+  h1 { font-size: 1.4rem; } h1 a { text-decoration: none; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+  #picker { display: grid; gap: .65rem; }
+  .hint { font-size: .85rem; color: var(--nc-soft); margin: .8rem 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="https://github.com/nostr-client/thread">nostr-client / thread</a></h1>
+  <nostr-login></nostr-login>
+</header>
+
+<p class="nc-muted">A full NIP-10 conversation — ancestors, the focused note,
+and a live reply tree. Log in to reply. Click any busy note below to open its
+thread:</p>
+
+<div id="app">
+  <div class="hint" id="hint">finding an active conversation…</div>
+  <div id="picker"></div>
+  <nostr-thread id="thread" hidden></nostr-thread>
+</div>
+
+<script type="module">
+  import 'https://nostr-client.github.io/login/login.js'
+  import './thread.js'
+  import 'https://nostr-client.github.io/note/note.js'
+  import { defaultPool } from 'https://nostr-client.github.io/pool/pool.js'
+  import { parseRefs } from './thread.js'
+
+  const picker = document.getElementById('picker')
+  const hint = document.getElementById('hint')
+  const thread = document.getElementById('thread')
+
+  function openThread(id) {
+    picker.hidden = true
+    hint.textContent = ''
+    thread.hidden = false
+    thread.setAttribute('event-id', id)
+    location.hash = id
+  }
+
+  document.addEventListener('nostr:note-click', (e) => {
+    // open the clicked note's thread (jump to its root for full context)
+    const refs = parseRefs(e.detail.event)
+    openThread(refs.root ?? e.detail.event.id)
+  })
+
+  const fromHash = location.hash.slice(1)
+  if (/^[0-9a-f]{64}$/.test(fromHash)) {
+    openThread(fromHash)
+  } else {
+    // seed: recent replies mean live conversations
+    const replies = await defaultPool().list([{ kinds: [1], limit: 20 }])
+    const conversational = replies.filter((ev) => parseRefs(ev).root).slice(0, 6)
+    hint.textContent = conversational.length ? 'recent conversations:' : 'no conversations found, try reloading'
+    for (const ev of conversational) {
+      const note = document.createElement('nostr-note')
+      note.setAttribute('clickable', '')
+      note.event = ev
+      picker.append(note)
+    }
+  }
+</script>
+</body>
+</html>
