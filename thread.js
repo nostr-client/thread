@@ -45,7 +45,9 @@ export function replyTags(parent, rootId) {
   }
   const ps = new Set([parent.pubkey])
   for (const t of parent.tags) if (t[0] === 'p' && /^[0-9a-f]{64}$/.test(t[1] ?? '')) ps.add(t[1])
-  for (const p of ps) tags.push(['p', p])
+  // A note carrying thousands of p-tags would otherwise make your one-line reply
+  // mention every one of them under your signature. NIP-10 expects a handful.
+  for (const p of [...ps].slice(0, 12)) tags.push(['p', p])
   return tags
 }
 
@@ -68,7 +70,7 @@ const TEMPLATE = /* html */ `
   textarea { font: inherit; flex: 1; padding: .55em .7em; min-height: 2.6em;
     border-radius: var(--nc-radius-sm, 9px); border: 1px solid var(--nc-line, #e9e6e0);
     background: var(--nc-surface, #fff); color: inherit; resize: vertical; line-height: 1.5; }
-  textarea:focus { outline: 2px solid var(--nc-accent-soft, #f2ecfd);
+  textarea:focus { outline: 2px solid var(--nc-accent, #7a5cff); outline-offset: 1px;
     border-color: var(--nc-accent, #7c3aed); }
   button { font: inherit; cursor: pointer; border: none; border-radius: 999px;
     padding: .5em 1.3em; font-weight: 600; align-self: end;
@@ -105,6 +107,7 @@ class NostrThread extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this._replyFrame) cancelAnimationFrame(this._replyFrame)
     window.removeEventListener('nostr:login', this._onAuth)
     window.removeEventListener('nostr:logout', this._onAuth)
     this.sub?.close()
@@ -175,7 +178,7 @@ class NostrThread extends HTMLElement {
         onEvent: (event) => {
           if (seq !== this._seq || event.id === focus.id || this.replies.has(event.id)) return
           this.replies.set(event.id, event)
-          this._renderReplies()
+          this._queueReplies()
         },
         onEose: () => {
           if (seq !== this._seq) return
@@ -188,6 +191,20 @@ class NostrThread extends HTMLElement {
   }
 
   /** Rebuild the reply tree under the focused note. */
+  /**
+   * Coalesce repaints. The backlog of a 300-reply thread arrives as 300 separate
+   * events, and _renderReplies() tears down and rebuilds the whole tree each
+   * time — 45,000 note elements created for one thread, locking the tab. One
+   * repaint per frame instead.
+   */
+  _queueReplies() {
+    if (this._replyFrame) return
+    this._replyFrame = requestAnimationFrame(() => {
+      this._replyFrame = null
+      this._renderReplies()
+    })
+  }
+
   _renderReplies() {
     const byParent = new Map() // parentId -> [events]
     for (const event of this.replies.values()) {
@@ -262,7 +279,7 @@ class NostrThread extends HTMLElement {
         status.textContent = ok ? '' : '✗ ' + results.map((r) => r.message).join('; ')
         if (ok) {
           textarea.value = ''
-          if (!this.replies.has(event.id)) { this.replies.set(event.id, event); this._renderReplies() }
+          if (!this.replies.has(event.id)) { this.replies.set(event.id, event); this._queueReplies() }
           this.dispatchEvent(new CustomEvent('nostr:published', {
             detail: { event, results }, bubbles: true, composed: true,
           }))
